@@ -322,6 +322,26 @@ An unconfirmed parish is never stored. The snapshot keeps the provider's code (`
 - **Other data problems:** 29 provinces' names give no state, and one parish name contains a phone number.
 - **Sync result:** the sync found no data problems (no missing parents, codes or names).
 
+### Ministry directories (0022)
+
+The provider keeps CRM, with RCF and RCCF under it, as a **separate directory** from the church hierarchy (D-67): `/ministries/crm/…`, with its own releases (`CRM.1`, `CRM.2`…), its own kinds of unit (ministry, branch, region, zone, chapter) and units identified by a **code** (`rcf-university-of-lagos`), not a UUID. It needs the API key to carry that ministry's scope.
+
+**Built so far: the copy.** Nothing on the form, the applicant API or the reports reads it yet (planned: [06 Phase 23](06-Implementation-Plan.md)).
+
+| Table | What it holds |
+|---|---|
+| `ministry_units` | One row per unit: `namespace`, `ministry` (`crm`), `code` (unique with the two before it), `kind` (text, so a kind the provider adds is stored), `name`, `parent_code`, `chain` (the units above it, top down: `[{ code, name, kind }]`), `status` (`active` / `inactive`), `release_version`. |
+| `ministry_sync` | One row per namespace and ministry: the release in use and its `release_sequence` (a sync never replaces a later release with an earlier one), `checked_at`, `synced_at`, and the last failure as a short code with a count. |
+
+**The sync** (`server/directory/ministry-sync.ts`) runs in the same worker job as the parish directory, after it, every `DIRECTORY_SYNC_INTERVAL_MINUTES`:
+
+1. Ask for the ministry's latest release. The same one as before: only the check time is recorded.
+2. A new one: read that release's whole tree (one request; it must answer for the release asked for) and make the copy match it in **one transaction**. Units are matched by code. Counts: created, updated (name, kind or the chain above), moved (another parent), reactivated, deactivated.
+3. **A unit the tree no longer lists is switched off, never deleted**, and comes back as the same row if a later release lists it again.
+4. **Failures change nothing** and are recorded as a code: `api_forbidden` (the key lacks the scope), `release_changed`, `duplicate_code`, `empty_release` (a tree of only its root), `release_missing` (nothing published where a release was in use), `bad_name`, or the `api_…` codes above. When the parish check fails because the provider isn't answering (time-out, network, unavailable, rate limit), the ministries aren't tried in that run. A failure here never affects the parish directory, and the parish sync never waits on it. A missing scope is not logged every interval: Settings shows it.
+
+Admin: `GET /api/admin/directory/overview` carries `api.ministries` (release, last check, last failure, units in use), shown as a row in Settings. Directory names and codes only: no applicant data, and the key is never stored or logged.
+
 ### Look-alikes (0012)
 
 Some parishes share a name key in one unit (`unit_id`, `name_key`): 1,500 such groups in the RCCG directory API's release `2026.1`. Each has its own canonical code, so they are separate parishes and are never merged by name (D-53). But nothing in the directory tells them apart, so an applicant can't choose between them. The site treats each group as **one choice** (D-55):

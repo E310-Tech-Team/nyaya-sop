@@ -11,6 +11,9 @@ export type FakeChange =
   | { type: 'renamed'; id: string; name: string; fromName?: string }
   | { type: 'retired'; id: string };
 export type FakeRelease = { id: string; versionCode: string; name: string; base: string | null; effectiveFrom: string; changes: FakeChange[] };
+/** A ministry directory (CRM, RCF, RCCF): its own releases, each a whole tree, units identified by code. */
+export type FakeMinistryNode = { code: string; name: string; kind: string; children?: FakeMinistryNode[] };
+export type FakeMinistryRelease = { versionCode: string; sequence: number; effectiveFrom: string; tree: FakeMinistryNode };
 
 /** What the next request answers instead of its normal answer (one per request, in order). */
 export type Failure =
@@ -28,7 +31,13 @@ export type FakeDirectoryApi = {
   calls: string[];
   /** Every header value sent, so tests can check the key only ever travelled in Authorization. */
   seen: { url: string; authorization: string | null }[];
+  /** Each ministry's releases, oldest first (the last is its latest). */
+  ministries: Record<string, FakeMinistryRelease[]>;
+  /** The ministries the key is scoped for: any other answers 403. */
+  ministryScopes: string[];
 };
+
+const ministryNode = (node: FakeMinistryNode): unknown => ({ code: node.code, name: node.name, kind: node.kind, children: (node.children ?? []).map(ministryNode) });
 
 type Unit = { id: string; code: string; level: ApiLevel; name: string; parentId: string | null; retired: boolean };
 
@@ -84,7 +93,7 @@ function parishView(unit: Unit, units: Map<string, Unit>) {
   };
 }
 
-export function fakeDirectoryApi(options: { key: string; env?: 'production' | 'sandbox'; releases: FakeRelease[] }): FakeDirectoryApi {
+export function fakeDirectoryApi(options: { key: string; env?: 'production' | 'sandbox'; releases: FakeRelease[]; ministries?: Record<string, FakeMinistryRelease[]> }): FakeDirectoryApi {
   const base = DIRECTORY_API_BASES[options.env ?? 'sandbox'];
   const fake: FakeDirectoryApi = {
     releases: options.releases,
@@ -92,6 +101,8 @@ export function fakeDirectoryApi(options: { key: string; env?: 'production' | 's
     failures: [],
     calls: [],
     seen: [],
+    ministries: options.ministries ?? {},
+    ministryScopes: Object.keys(options.ministries ?? {}),
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const headers = new Headers(init?.headers);
@@ -144,6 +155,21 @@ export function fakeDirectoryApi(options: { key: string; env?: 'production' | 's
           },
           meta: { page, per_page: perPage, total: rows.length, has_more: hasMore },
         });
+      }
+      const ministry = path.match(/^\/ministries\/([^/]+)\/(.+)$/);
+      if (ministry) {
+        const code = decodeURIComponent(ministry[1]!);
+        if (!fake.ministryScopes.includes(code)) return json(403, { success: false, message: 'This key has no scope for that ministry.' });
+        const published = fake.ministries[code] ?? [];
+        const head = (release: FakeMinistryRelease) => ({ version_code: release.versionCode, sequence: release.sequence, effective_from: release.effectiveFrom, published_at: release.effectiveFrom });
+        if (ministry[2] === 'releases/latest') {
+          const latest = published.at(-1);
+          return latest ? json(200, { success: true, data: head(latest) }) : json(404, { success: false, message: 'No published release.' });
+        }
+        const tree = ministry[2]!.match(/^releases\/([^/]+)\/tree$/);
+        const release = tree ? published.find((candidate) => candidate.versionCode === decodeURIComponent(tree[1]!)) : undefined;
+        if (!release) return json(404, { success: false, message: 'Release not found.' });
+        return json(200, { success: true, data: ministryNode(release.tree), meta: { version_code: release.versionCode, sequence: release.sequence } });
       }
       const units = replay(fake.releases, fake.latest);
       const active = [...units.values()].filter((unit) => unit.level === 'parish' && !unit.retired);

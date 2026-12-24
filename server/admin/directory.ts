@@ -23,7 +23,9 @@ import {
   type UnitChanges,
 } from '../directory/edits';
 import { DIRECTORY_SYNC_JOB } from '../directory/api-jobs';
+import type { DirectoryNamespace } from '../directory/api';
 import { isFresh, syncState } from '../directory/api-sync';
+import { MINISTRIES, ministryState } from '../directory/ministry-sync';
 import { apiSuppliesDirectory, DirectoryError } from '../directory/store';
 import { iso, isUuid, paging, sendError } from '../http';
 import { enqueue } from '../jobs/queue';
@@ -127,6 +129,26 @@ async function apiStatus(services: Pick<Services, 'db' | 'directory' | 'config'>
     lastErrorAt: state?.lastErrorAt ?? null,
     failures: state?.failures ?? 0,
     oldList: { matched: handover.matched ?? 0, ambiguous: handover.ambiguous ?? 0, unmatched: handover.unmatched ?? 0 },
+    ministries: await Promise.all(MINISTRIES.map((ministry) => ministryStatus(services.db, namespace, ministry))),
+  };
+}
+
+/** A ministry directory's side (CRM): its release, the last check and failure, and how many units are in use. */
+async function ministryStatus(db: Queryable, namespace: DirectoryNamespace, ministry: string) {
+  const state = await ministryState(db, namespace, ministry);
+  const { rows } = await db.query<{ n: number }>(
+    `select count(*)::int as n from ministry_units where namespace = $1 and ministry = $2 and status = 'active'`,
+    [namespace, ministry],
+  );
+  return {
+    ministry,
+    release: state?.releaseVersion ?? null,
+    checkedAt: state?.checkedAt ?? null,
+    syncedAt: state?.syncedAt ?? null,
+    lastError: state?.lastError ?? null,
+    lastErrorAt: state?.lastErrorAt ?? null,
+    failures: state?.failures ?? 0,
+    units: rows[0]!.n,
   };
 }
 

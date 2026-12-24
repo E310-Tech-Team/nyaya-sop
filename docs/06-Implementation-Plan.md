@@ -334,6 +334,17 @@ The owner asked (2026-11-21) to raise the age limit to 35 for Continent 1 and to
 | 22.6 | Production check: the RCCG directory names the continents as the rule expects | **Done** (2026-11-21, read-only query on the Droplet): "Continent 1" (17,978 parishes), "Continent 2" (6,984) and "Continent 11" (3,542) match. Units whose names only resemble them keep the 30 limit: "Ict Continent 1" (968, a separate unit), "RCCG Continent 1" (1 parish, apparently a stray entry) and "Redemption City Continent" (162). Other continents: 3, 12, Australia/Pacific, Emeritus, RCCG Global and four with no parishes |
 | 22.7 | Release | **Done** (2026-11-23): PR #30 merged at 11:49 UTC; the release run's first job hung on a GitHub runner for about ten hours, so nothing was deployed and the site kept showing 18–30 (reported by applicants). The run was cancelled and re-run: check, docker and deploy passed, released at 12:03 UTC (server log `20261123T120222Z-5251ab4e434e.log`, database backed up first). Verified: live `buildId` `5251ab4`; `age_range` holds `31_35` and `36_40`; consent `2026-11-v1` recorded beside `2026-09-v1`; the hero and the application's welcome screen show the new limits. Phones with the app already open get the new form after a reload or the update notice |
 
+### Phase 23: Campus fellowships (CRM, RCF, RCCF) in the parish question (**In progress**: 23.1 built, not released; 23.2 planned)
+
+For applicants who worship in a campus fellowship, not a parish (the owner's request, 2026-12-24, D-67).
+
+| Step | What | Status |
+|---|---|---|
+| 23.1 | **The copy.** Migration 0022 (`ministry_units`, `ministry_sync`), the ministries client, the sync in the 15-minute job, a row in Settings. Nothing visible to applicants. It also shows whether the API key has the `crm` scope. | Built (PR open) |
+| 23.2 | **The form and the admin.** The Personal step asks where the applicant worships: an RCCG parish or a campus fellowship. A fellowship member picks a chapter **in place of** a parish (the owner's decision), or types its name when it isn't listed. Stored on the application with a snapshot of its chain from the copy, re-checked on the server. Applicant page, Applicants filter, a "Campus fellowships" group in reports so totals add up. | Planned |
+
+Open for 23.2: age limits. A chapter has no continent, so the existing rule for an unknown continent applies (18 to 30) unless the owner sets another.
+
 ## Content needed from the Programme team
 
 The UX pass only uses facts already in the site copy. These need an owner's answer before they can be added:
@@ -476,6 +487,7 @@ flowchart LR
 | D-64 | 2026-11-13 | **The form's Back / Save & Continue row is pinned to the bottom on phones and tablets** (the owner's choice after the Mobbin review), replacing the 2026-09-26 rule that nothing on the form is sticky. Kept from that rule: the progress row isn't pinned, and focus targets and alerts keep clear of the bar (`scroll-margin-bottom`). Still to check on real phones: how it sits with the on-screen keyboard (iOS keeps it behind the keyboard; Android shows it above) |
 | D-65 | 2026-11-21 | **Age limits by continent** (the owner's request): 18–30, or up to 35 in Continent 1 and up to 40 in Continents 2 and 11; 30 wherever the continent isn't known. The continent is the parish's (or the place chosen for an unlisted parish) in the RCCG directory, checked by the form once the parish is answered and again by the server; the age ranges gain 31-35 and 36-40, offered to everyone, and the consent statement gets a new version |
 | D-66 | 2026-12-24 | **A level the directory API adds doesn't stop the sync** (found while checking whether a CRM level was live: it wasn't in release 2026.5). Before, any level name outside the seven the site knows failed the whole run as `api_invalid_response`, so the first release with a new level would have left the copy to go stale. Now a level that is a plain word is accepted, its entries are reported as `unknown_level` and not stored, entries under them are left out and reported, and everything else applies. The site still models continent to area only: showing a new level (CRM) needs its own migration and release once the provider's contract for it is known. **Planned, not built.** |
+| D-67 | 2026-12-24 | **CRM is a separate ministry directory, not a level of the church hierarchy** (found in the provider's published contract after D-66 assumed a new level). The provider keeps CRM, RCF and RCCF at `/ministries/crm/…` with their own releases, kinds of unit and codes, behind a `crm` scope on the key. The site keeps a copy in its own tables, synced in the same job as the parish directory and independent of it: a removed unit is switched off, never deleted, and a key without the scope is recorded (`api_forbidden`) without affecting parishes. **The owner's decision for the form: a fellowship member picks a chapter in place of a parish.** The copy is built (Phase 23.1); the form is planned (23.2). To raise with the registry team: the contract calls authenticated responses non-storable, and the site keeps synced copies. |
 
 ## Doc maintenance
 
