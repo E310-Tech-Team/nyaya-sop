@@ -318,6 +318,14 @@ async function writeModel(
     }
   }
 
+  // A level the provider has added since: its entries have no place here yet, so they are reported
+  // (and what sits under them is left out above and below) while the rest of the release applies.
+  for (const entry of model.values()) {
+    if (entry.level !== 'parish' && entry.level !== 'intercontinental' && !isUnitLevel(entry.level)) {
+      note(entry, 'unknown_level', `A unit is at a level the site doesn’t know (${entry.level})`);
+    }
+  }
+
   const parishes = new Map<string, ParishRow>();
   for (const entry of model.values()) {
     if (entry.level !== 'parish') continue;

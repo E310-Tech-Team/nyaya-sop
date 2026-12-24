@@ -23,7 +23,11 @@ export const namespaceOf = (env: DirectoryApiEnv): DirectoryNamespace => `rccg-o
 export const externalIdOf = (namespace: DirectoryNamespace, code: string) => `${namespace}:${code}`;
 
 export const API_LEVELS = ['intercontinental', 'continent', 'region', 'province', 'zone', 'area', 'parish'] as const;
-export type ApiLevel = (typeof API_LEVELS)[number];
+/**
+ * The levels the site knows, or one the provider has added since: a release that carries a new
+ * level still syncs, and the sync reports the entries it can't place (`unknown_level`).
+ */
+export type ApiLevel = (typeof API_LEVELS)[number] | (string & {});
 
 export type ApiRelease = {
   id: string;
@@ -255,9 +259,10 @@ function code(value: unknown): string {
   if (typeof value !== 'string' || !CODE_RE.test(value)) throw invalid('canonical code');
   return value;
 }
+const LEVEL_RE = /^[a-z][a-z0-9_-]{0,39}$/;
 function level(value: unknown): ApiLevel {
-  if (typeof value !== 'string' || !(API_LEVELS as readonly string[]).includes(value)) throw invalid('level');
-  return value as ApiLevel;
+  if (typeof value !== 'string' || !LEVEL_RE.test(value)) throw invalid('level');
+  return value;
 }
 function count(value: unknown, what: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) throw invalid(what);

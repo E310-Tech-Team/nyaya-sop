@@ -297,3 +297,48 @@ function droppingItems(provider: FakeDirectoryApi): typeof fetch {
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   };
 }
+
+describe('a level the site does not know (the provider adds one)', () => {
+  const CRM = '00000000-0000-4000-8000-000000009801';
+  const UNDER_CRM = '00000000-0000-4000-8000-000000009802';
+  const ORDINARY = '00000000-0000-4000-8000-000000009803';
+  const withNewLevel: FakeRelease = {
+    id: '00000000-0000-4000-8000-000000009010',
+    versionCode: 'SANDBOX.2',
+    name: 'Sandbox with a new level',
+    base: 'SANDBOX.1',
+    effectiveFrom: '2026-09-20T23:00:00Z',
+    changes: [
+      { type: 'created', id: CRM, code: 'SANDBOX-CRM1', level: 'crm', name: 'CRM 1', parentId: FIXTURE.region19 },
+      { type: 'created', id: UNDER_CRM, code: 'SANDBOX-1010', level: 'parish', name: 'UNDER THE NEW LEVEL', parentId: CRM },
+      { type: 'created', id: ORDINARY, code: 'SANDBOX-1011', level: 'parish', name: 'ORDINARY PARISH', parentId: FIXTURE.lagos3 },
+    ],
+  };
+
+  it('is reported and left out, and the rest of the release is applied', async () => {
+    await syncDirectory(ctx.db, api);
+    provider([BASE_RELEASE, withNewLevel]);
+    const result = await syncDirectory(ctx.db, api);
+    expect(result).toMatchObject({ status: 'applied', release: 'SANDBOX.2', counts: { issues: 2, parishes: { created: 1 }, units: { created: 0 } } });
+    const issues = await ctx.db.query(`select code, details->>'code' as code_of, details->>'level' as level from directory_issues order by code`);
+    expect(issues.rows).toEqual([
+      { code: 'missing_parent', code_of: 'SANDBOX-1010', level: 'parish' },
+      { code: 'unknown_level', code_of: 'SANDBOX-CRM1', level: 'crm' },
+    ]);
+    expect(await unitOf(CRM)).toBeUndefined();
+    expect(await parishOf(ORDINARY)).toMatchObject({ province: 'Lagos Province 3', status: 'active' });
+    expect(await syncState(ctx.db, 'rccg-org:sandbox')).toMatchObject({ releaseVersion: 'SANDBOX.2', failures: 0, lastError: null });
+  });
+
+  it('does not stop a parish being confirmed when it is among its ancestors', async () => {
+    provider([BASE_RELEASE, withNewLevel]);
+    const parish = await api.parishByCode('SANDBOX-1010');
+    expect(parish?.ancestry.map((unit) => unit.level)).toContain('crm');
+  });
+
+  it('still refuses a level that is not a plain word', async () => {
+    provider([BASE_RELEASE, { ...withNewLevel, changes: [{ type: 'created', id: CRM, code: 'SANDBOX-CRM1', level: 'not a level!', name: 'CRM 1', parentId: FIXTURE.region19 }] }]);
+    await syncDirectory(ctx.db, api);
+    expect(await syncState(ctx.db, 'rccg-org:sandbox')).toMatchObject({ releaseVersion: null, lastError: 'api_invalid_response' });
+  });
+});
