@@ -132,6 +132,8 @@ export type DirectoryApiStatus = {
   failures: number;
   /** The handover from the spreadsheet: its parishes with applications, compared with the API's. */
   oldList: { matched: number; ambiguous: number; unmatched: number };
+  /** Ministry directories kept beside the parish directory (CRM): each with its own releases. */
+  ministries: { ministry: string; release: string | null; checkedAt: string | null; syncedAt: string | null; lastError: string | null; lastErrorAt: string | null; failures: number; units: number }[];
 };
 
 export type BrowseChild = UnitBrief & { status: DirectoryStatus; state: string | null; origin: string; corrected: boolean; units: number; parishes: number; changed2026: boolean };

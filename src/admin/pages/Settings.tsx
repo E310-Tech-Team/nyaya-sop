@@ -21,7 +21,24 @@ const SYNC_PROBLEMS: Record<string, string> = {
   release_chain: 'the releases don’t lead back to a base release',
   empty_release: 'the latest release describes no units',
   inconsistent: 'the result wouldn’t be consistent, so nothing was changed',
+  duplicate_code: 'a release listed a code twice, so it wasn’t applied',
+  release_changed: 'the release changed while it was being read: it tries again at the next check',
+  bad_name: 'a release had a unit with no name, so it wasn’t applied',
+  release_missing: 'the directory no longer has a published release',
 };
+
+const MINISTRY_NAMES: Record<string, string> = { crm: 'Campus fellowships (CRM, RCF, RCCF)' };
+
+/** One ministry directory's line: what is in use, or why nothing is. Parishes never depend on it. */
+function ministryLine(ministry: NonNullable<DirectoryReadiness['api']>['ministries'][number]): string {
+  if (ministry.lastError === 'api_forbidden') {
+    const held = ministry.release ? ` Release ${ministry.release} (${ministry.units} units) is still held.` : '';
+    return `Not available: the API key doesn’t cover this directory (ask the registry team). Parishes aren’t affected.${held}`;
+  }
+  const problem = ministry.lastError ? ` Last problem: ${SYNC_PROBLEMS[ministry.lastError] ?? `an error (${ministry.lastError})`}, ${ministry.failures} in a row.` : '';
+  if (!ministry.release) return `None yet: waiting for the first sync.${problem}`;
+  return `Release ${ministry.release}, ${ministry.units} units in use, last confirmed ${when(ministry.checkedAt)}. Not on the form yet.${problem}`;
+}
 
 /** The RCCG directory API's side: which environment, which release, and how current the copy is. */
 function apiRows(api: NonNullable<DirectoryReadiness['api']>): [string, ReactNode][] {
@@ -40,6 +57,7 @@ function apiRows(api: NonNullable<DirectoryReadiness['api']>): [string, ReactNod
     ['Last update applied', api.syncedAt ? when(api.syncedAt) : 'Not yet'],
     ['How it stays current', `Checked every ${api.syncIntervalMinutes} minutes. After ${api.freshnessHours} hours without a confirmation, each application checks its parish with the RCCG directory directly.`],
     ['Last problem', problem ? `${problem}: ${api.failures} in a row, last ${when(api.lastErrorAt)}` : 'None'],
+    ...api.ministries.map((ministry): [string, ReactNode] => [MINISTRY_NAMES[ministry.ministry] ?? ministry.ministry, ministryLine(ministry)]),
     ...(handover
       ? ([
           [

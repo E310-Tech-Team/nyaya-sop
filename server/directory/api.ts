@@ -72,6 +72,13 @@ export type ApiChangesPage = {
   hasMore: boolean;
 };
 
+/** A ministry directory's release (CRM.1, CRM.2…): independent of the church hierarchy's releases. */
+export type ApiMinistryRelease = { versionCode: string; sequence: number; effectiveFrom: string | null; publishedAt: string | null };
+/** `kind` is a plain word: ministry, branch, region, zone, chapter, or one the provider adds later. */
+export type ApiMinistryUnit = { code: string; name: string; kind: string; parentCode: string | null };
+/** A release's whole tree, flattened: every unit comes after its parent. */
+export type ApiMinistryTree = { versionCode: string; units: ApiMinistryUnit[] };
+
 export type DirectoryApiErrorKind =
   | 'unauthorized'
   | 'forbidden'
@@ -107,6 +114,10 @@ export type DirectoryApi = {
   searchParishes(query: string, options?: { cursor?: string; perPage?: number }): Promise<ApiParishPage>;
   /** One parish by canonical code in the latest release, or null when it isn't there (retired or never existed). */
   parishByCode(code: string): Promise<ApiParish | null>;
+  /** A ministry directory's latest release (`crm`), or null when none is published. Needs that ministry's scope. */
+  ministryRelease(ministry: string): Promise<ApiMinistryRelease | null>;
+  /** One release's whole tree. Releases are immutable. */
+  ministryTree(ministry: string, versionCode: string): Promise<ApiMinistryTree>;
 };
 
 type Policy = { attempts: number; timeoutMs: number; maxWaitMs: number };
@@ -209,6 +220,27 @@ export function createDirectoryApi(options: DirectoryApiOptions): DirectoryApi {
         throw error;
       }
     },
+
+    async ministryRelease(ministry) {
+      if (!MINISTRY_RE.test(ministry)) throw invalid('ministry code');
+      try {
+        const body = envelope(await get(`/ministries/${ministry}/releases/latest`, {}, SYNC));
+        return body.data === null ? null : ministryRelease(body.data);
+      } catch (error) {
+        if (error instanceof DirectoryApiError && error.kind === 'not_found') return null;
+        throw error;
+      }
+    },
+
+    async ministryTree(ministry, versionCode) {
+      if (!MINISTRY_RE.test(ministry)) throw invalid('ministry code');
+      if (!VERSION_RE.test(versionCode)) throw invalid('release version');
+      const body = envelope(await get(`/ministries/${ministry}/releases/${encodeURIComponent(versionCode)}/tree`, {}, SYNC));
+      const meta = object(body.meta, 'tree meta');
+      const answered = text(meta.version_code, 'release version', 50);
+      if (!VERSION_RE.test(answered)) throw invalid('release version');
+      return { versionCode: answered, units: ministryUnits(body.data) };
+    },
   };
 }
 
@@ -218,6 +250,12 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The contract's canonical-code pattern (^[A-Za-z0-9._-]+$), with a length bound.
 export const CODE_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const VERSION_RE = /^[A-Za-z0-9._-]{1,50}$/;
+
+export const MINISTRY_RE = /^[a-z][a-z0-9-]{0,39}$/;
+// Ministry units are identified by a readable code ("rcf-university-of-lagos"), longer than a canonical code.
+const MINISTRY_CODE_RE = /^[A-Za-z0-9._-]{1,120}$/;
+const MAX_MINISTRY_UNITS = 50_000;
+const MAX_MINISTRY_DEPTH = 12;
 
 const invalid = (what: string) => new DirectoryApiError('invalid_response', null, `The directory API sent an unexpected ${what}`);
 
@@ -304,6 +342,35 @@ function parish(value: unknown): ApiParish {
     parentId: optionalUuid(row.parent_id, 'parent ID'),
     ancestry: row.ancestry.map(unitRef),
   };
+}
+
+function ministryRelease(value: unknown): ApiMinistryRelease {
+  const row = object(value, 'ministry release');
+  const versionCode = text(row.version_code, 'release version', 50);
+  if (!VERSION_RE.test(versionCode)) throw invalid('release version');
+  return {
+    versionCode,
+    sequence: count(row.sequence, 'release sequence'),
+    effectiveFrom: date(row.effective_from, 'release date'),
+    publishedAt: date(row.published_at, 'release date'),
+  };
+}
+
+/** The nested tree as a list, parents first. Bounded in size and depth: the answer is not trusted by shape. */
+function ministryUnits(root: unknown): ApiMinistryUnit[] {
+  const units: ApiMinistryUnit[] = [];
+  const pending: { value: unknown; parentCode: string | null; depth: number }[] = [{ value: root, parentCode: null, depth: 1 }];
+  // An index, not shift(): shifting a long array is quadratic.
+  for (let index = 0; index < pending.length; index++) {
+    const next = pending[index]!;
+    const row = object(next.value, 'ministry unit');
+    if (typeof row.code !== 'string' || !MINISTRY_CODE_RE.test(row.code)) throw invalid('ministry unit code');
+    if (!Array.isArray(row.children)) throw invalid('ministry unit children');
+    if (next.depth > MAX_MINISTRY_DEPTH || units.length >= MAX_MINISTRY_UNITS) throw invalid('ministry tree size');
+    units.push({ code: row.code, name: text(row.name, 'ministry unit name', 200), kind: level(row.kind), parentCode: next.parentCode });
+    for (const child of row.children) pending.push({ value: child, parentCode: row.code, depth: next.depth + 1 });
+  }
+  return units;
 }
 
 const CHANGE_TYPES: readonly ApiChangeType[] = ['created', 'moved', 'renamed', 'retired'];

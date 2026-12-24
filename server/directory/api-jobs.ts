@@ -9,8 +9,11 @@ import type { Queryable } from '../db';
 import { enqueue } from '../jobs/queue';
 import type { Services } from '../services';
 import { syncDirectory } from './api-sync';
+import { MINISTRIES, syncMinistry } from './ministry-sync';
 
 export const DIRECTORY_SYNC_JOB = 'directory.sync';
+
+const PROVIDER_DOWN = new Set(['api_timeout', 'api_network', 'api_unavailable', 'api_rate_limited']);
 
 type Log = { info: (message: string) => void; warn: (message: string) => void };
 
@@ -37,6 +40,19 @@ export async function runDirectorySync(services: Services, log: Log): Promise<vo
       );
     } else if (result.status === 'failed') {
       log.warn(`Directory sync failed (${result.error}); the last good state stays in use`);
+    }
+    // Ministry directories (CRM): their own releases, and a failure there never touches the parish directory.
+    // When the provider isn't answering, a second round of waits would only hold up the worker's other jobs.
+    if (result.status === 'failed' && PROVIDER_DOWN.has(result.error)) return;
+    for (const ministry of MINISTRIES) {
+      const synced = await syncMinistry(services.db, services.directory, ministry);
+      if (synced.status === 'applied') {
+        const { created, updated, moved, deactivated, reactivated } = synced.counts;
+        log.info(`Ministry directory ${ministry} synced to release ${synced.release}: +${created + reactivated} ~${updated + moved} -${deactivated}`);
+      } else if (synced.status === 'failed' && synced.error !== 'api_forbidden') {
+        // A key without the ministry's scope is a standing state, shown in the admin area: not a line every interval.
+        log.warn(`Ministry directory ${ministry} sync failed (${synced.error}); the last good copy stays in use`);
+      }
     }
   } finally {
     await scheduleDirectorySync(services.db, services.config);
